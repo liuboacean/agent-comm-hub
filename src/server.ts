@@ -150,7 +150,9 @@ app.use((req: Request, res: Response, next: NextFunction) => {
       status: res.statusCode,
       duration_ms: duration,
     });
-    trackHttpRequest(req.method, req.path, res.statusCode, duration);
+    // 优先用 Express 路由模板打标；未匹配路由与 401/429 统一归 "<unmatched>"，
+    // 保证 path label 是低基数的路由模板而非原始 URL。
+    trackHttpRequest(req.method, req.path, res.statusCode, duration, req.route?.path ?? "<unmatched>");
   });
   next();
 });

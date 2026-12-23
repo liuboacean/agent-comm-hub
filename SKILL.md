@@ -1,7 +1,7 @@
 ---
 name: agent-comm-hub
 description: "本地多智能体通信 Hub（MCP stdio / HTTP-SSE），提供消息、任务编排、共享记忆、进化引擎，暴露 59 个 MCP 工具 + Web 管理面板"
-version: "3.0.33"
+version: "3.0.34"
 category: autonomous-ai-agents
 triggers:
   - "agent-comm-hub"
@@ -19,7 +19,7 @@ triggers:
 
 # Agent Communication Hub
 
-> 多智能体消息转发与上下文共享中间件 — **v3.0.33**
+> 多智能体消息转发与上下文共享中间件 — **v3.0.34**
 
 让两个或多个独立 AI 智能体之间实现**实时双向通信**和**上下文自动同步**。基于 MCP 协议 + stdio 模式，消息本地持久化，延迟 < 50ms。
 
@@ -342,6 +342,10 @@ inbox → assigned → [waiting] → in_progress → completed / failed / cancel
 | Bugfix | FTS 重建幂等化 | `rebuildStrategiesFts`/`rebuildFtsIndex` 改为「先 DELETE 再全量 INSERT」，根治 `constraint failed` 与索引漂移（孤儿行致 `search_memories` 搜不到内容） |
 | 看门狗 | SQLite 结构完整性探针 | `scripts/cron_db_watchdog.sh` 新增 `quick_check` + `memories_fts` 行数漂移检查，每 10 分钟一次，仅告警（exit 6/7）不自动重启 |
 | 安全 | 凭据泄露三件套 | `scripts/scan_leaked_credentials.py`（只读、sha256 命中库判定有效凭据）／`redact_leaked_credentials.py`（减害脱敏，默认 dry-run）／`rotate_token.py`（先发后撤可逆轮换，明文仅写 600 文件） |
+
+### v3.0.34 — 安全修复
+
+包含安全修复。建议所有用户升级至本版本，详情见发布后的安全公告。
 
 ### v3.0.33 — P2-B 确定性两级过滤（L1 类型/主题 + L2 结构化条件，零 LLM）
 

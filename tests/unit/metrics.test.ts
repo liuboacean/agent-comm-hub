@@ -60,6 +60,30 @@ describe("Metrics — convenience functions", () => {
     expect(out).toContain("http_requests_total");
   });
 
+  it("trackHttpRequest 第 5 参路由模板直接作 label（原始 path 不出现）", () => {
+    trackHttpRequest("GET", "/api/tasks/12345", 200, 12, "/api/tasks/:id");
+    const out = getMetricsOutput();
+    expect(out).toContain('path="/api/tasks/:id"');
+    expect(out).not.toContain('path="/api/tasks/12345"');
+  });
+
+  it("trackHttpRequest 旧 4 参兼容（simplifyPath 兜底归一化）", () => {
+    trackHttpRequest("GET", "/api/tasks/abcdef12", 200, 12);
+    expect(getMetricsOutput()).toContain('path="/api/tasks/:id"');
+  });
+
+  it("histogram 同 label 多次 observe 只保留一条序列（Map 去重）", () => {
+    for (let i = 0; i < 20; i++) {
+      trackDbQuery("hist_dedup_op", i);
+    }
+    const out = getMetricsOutput();
+    const series = out.split("\n").filter((l) =>
+      l.startsWith('db_query_duration_ms_count{operation="hist_dedup_op"')
+    );
+    expect(series).toHaveLength(1);
+    expect(series[0]).toContain('} 20');
+  });
+
   it("trackDbQuery", () => {
     trackDbQuery("SELECT", 5);
     expect(getMetricsOutput()).toContain("db_query_duration_ms");

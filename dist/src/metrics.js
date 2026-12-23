@@ -18,16 +18,30 @@ import { getOnlineAgentIds } from "./identity.js";
 // P2-2 修复：原为无界数组 + 每次自增线性扫描（O(N)），高基数标签下内存/延迟退化。
 // 改为 keyed Map，key = 指标名 + 排序后的 labels，查找 O(1)。
 const counters = new Map();
-function counterKey(name, labels) {
+// 序列基数上限：固定 label 基数，避免高基数标签导致内存与 /metrics 输出无界增长。
+// 超限的新序列统一收敛到固定 "<overflow>" 桶，计数不丢但序列数封顶。
+const MAX_SERIES = (() => {
+    const n = Number(process.env.HUB_METRICS_MAX_SERIES ?? 2000);
+    return Number.isFinite(n) && n >= 1 ? Math.floor(n) : 2000;
+})();
+const OVERFLOW_LABEL = "<overflow>";
+function metricKey(name, labels) {
     const sorted = Object.entries(labels).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
     return name + "|" + sorted.map(([k, v]) => `${k}=${v}`).join(",");
 }
+/** 序列已存在或仍有余量 → 原 labels；否则收敛为固定溢出标签。 */
+function boundedLabels(store, name, labels) {
+    if (store.has(metricKey(name, labels)) || store.size < MAX_SERIES)
+        return labels;
+    return { _overflow: OVERFLOW_LABEL };
+}
 function getOrCreateCounter(name, labels) {
-    const key = counterKey(name, labels);
+    const effective = boundedLabels(counters, name, labels);
+    const key = metricKey(name, effective);
     const existing = counters.get(key);
     if (existing)
         return existing;
-    const c = { _type: "counter", value: 0, labels: { _name: name, ...labels } };
+    const c = { _type: "counter", value: 0, labels: { _name: name, ...effective } };
     counters.set(key, c);
     return c;
 }
@@ -46,32 +60,26 @@ export function incrementGauge(name, value = 1) {
 export function decrementGauge(name, value = 1) {
     gauges[name] = (gauges[name] ?? 0) - value;
 }
-const histograms = [];
+// 原为普通数组 + 每次查找全表线性扫描（O(N)），
+// 与 counters 一并改为 keyed Map，并受 MAX_SERIES 基数上限约束。
+const histograms = new Map();
 const HISTOGRAM_BUCKETS = [5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000];
 function getOrCreateHistogram(name, labels) {
-    for (const h of histograms) {
-        if (h.labels._name !== name)
-            continue;
-        let match = true;
-        for (const k of Object.keys(labels)) {
-            if (h.labels[k] !== labels[k]) {
-                match = false;
-                break;
-            }
-        }
-        if (match)
-            return h;
-    }
+    const effective = boundedLabels(histograms, name, labels);
+    const key = metricKey(name, effective);
+    const existing = histograms.get(key);
+    if (existing)
+        return existing;
     const h = {
         _type: "histogram",
         _sum: 0, _count: 0, _min: Infinity, _max: 0,
         buckets: {},
-        labels: { _name: name, ...labels },
+        labels: { _name: name, ...effective },
     };
     for (const b of HISTOGRAM_BUCKETS)
         h.buckets[String(b)] = 0;
     h.buckets["+Inf"] = 0;
-    histograms.push(h);
+    histograms.set(key, h);
     return h;
 }
 export function observeHistogram(name, valueMs, labels = {}) {
@@ -129,7 +137,7 @@ export function getMetricsOutput() {
         lines.push(`${name} ${value}`);
     }
     // Histograms
-    for (const h of histograms) {
+    for (const h of histograms.values()) {
         const name = h.labels._name;
         seenTypes.add(name);
         const lbl = formatLabels(h.labels);
@@ -158,9 +166,15 @@ export function getMetricsOutput() {
 export function incrementMcpCall(toolName, status, role) {
     incrementCounter("mcp_calls_total", { tool_name: toolName, status, role });
 }
-export function trackHttpRequest(method, path, statusCode, durationMs) {
-    incrementCounter("http_requests_total", { method, path: simplifyPath(path), status: String(statusCode) });
-    observeHistogram("http_request_duration_ms", durationMs, { method, path: simplifyPath(path) });
+/**
+ * @param routePath Express 匹配到的路由模板（如 "/api/tasks/:id"）；未匹配路由由调用方
+ *   传 "<unmatched>"。提供时直接用作 path label，从源头消除 404 路径的高基数。
+ *   不传（旧 4 参调用）时退回 simplifyPath 兜底，保持兼容。
+ */
+export function trackHttpRequest(method, path, statusCode, durationMs, routePath) {
+    const labelPath = routePath ?? simplifyPath(path);
+    incrementCounter("http_requests_total", { method, path: labelPath, status: String(statusCode) });
+    observeHistogram("http_request_duration_ms", durationMs, { method, path: labelPath });
 }
 export function trackDbQuery(operation, durationMs) {
     observeHistogram("db_query_duration_ms", durationMs, { operation });

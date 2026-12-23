@@ -60,6 +60,19 @@ const PRE_AUTH_WINDOW = parseInt(process.env.PRE_AUTH_WINDOW ?? "1000", 10); // 
 const PRE_AUTH_MAX = parseInt(process.env.PRE_AUTH_MAX ?? "60", 10); // 每 IP 每秒 60 请求
 const preAuthGlobal = { count: 0, windowStart: Date.now() };
 const PRE_AUTH_GLOBAL_MAX = parseInt(process.env.PRE_AUTH_GLOBAL_MAX ?? "600", 10); // 全局每秒 600
+// preAuthMap 惰性清理过期 IP 条目，
+// 按时间窗口摊销（每 60 个窗口）或表过大时触发，避免每次请求全表扫描。
+const PRE_AUTH_MAP_MAX = 10000;
+let preAuthLastSweep = Date.now();
+function sweepPreAuthMap(now) {
+    if (preAuthMap.size <= PRE_AUTH_MAP_MAX && now - preAuthLastSweep < PRE_AUTH_WINDOW * 60)
+        return;
+    preAuthLastSweep = now;
+    for (const [ip, entry] of preAuthMap) {
+        if (now - entry.windowStart > PRE_AUTH_WINDOW)
+            preAuthMap.delete(ip);
+    }
+}
 function clientIp(req) {
     const raw = req.ip ?? req.socket?.remoteAddress ?? "unknown";
     return raw.replace(/^::ffff:/, "");
@@ -67,6 +80,7 @@ function clientIp(req) {
 /** 认证前限流：按客户端 IP + 全局桶双重限制。超限返回 false。 */
 export function preAuthRateLimit(req) {
     const now = Date.now();
+    sweepPreAuthMap(now);
     if (now - preAuthGlobal.windowStart > PRE_AUTH_WINDOW) {
         preAuthGlobal.count = 0;
         preAuthGlobal.windowStart = now;
